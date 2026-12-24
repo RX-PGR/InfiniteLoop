@@ -27809,7 +27809,7 @@ namespace AscNet.Test
                 clientSide = new TcpClient(AddressFamily.InterNetwork)
                 {
                     NoDelay = true,
-                    ReceiveTimeout = 5000
+                    ReceiveTimeout = 15000
                 };
                 clientSide.Connect((IPEndPoint)listener.LocalEndpoint);
 

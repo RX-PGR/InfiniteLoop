@@ -25,6 +25,9 @@ namespace AscNet.Test
             var handlers = new Dictionary<string, RequestPacketHandlerDelegate>(PacketFactory.ReqHandlers);
             try
             {
+                RequiredMethod(RequiredAscNetGameServerType("AscNet.GameServer.Handlers.AccountModule"),
+                    "WarmLoginTables", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, [typeof(CancellationToken)])
+                    .Invoke(null, [CancellationToken.None]);
                 Environment.SetEnvironmentVariable("ASCNET_ANDROID_LOCAL_MODE", "1");
                 account = Account.Create("gate-tcp-" + Guid.NewGuid().ToString("N"), "aB12");
                 settings.ReplaceOne(key, new BsonDocument { ["_id"] = "selected_account", ["uid"] = account.Uid }, new ReplaceOptions { IsUpsert = true });
