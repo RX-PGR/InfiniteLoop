@@ -499,11 +499,13 @@ namespace AscNet.GameServer.Handlers
                 {
                     session.player = player;
                 }
+                int reconnectRequestNo = Session.LastClientPacketNo(player.PlayerData.Id, request.LastMsgSeqNo);
+                session.log.Info($"Reconnect details: uid={player.PlayerData.Id}, id={packet.Id}, lastMsgSeqNo={request.LastMsgSeqNo}, returnedRequestNo={reconnectRequestNo}, hadPrev={previousSession is not null}");
                 session.ContinuePushSequenceFrom(request.LastMsgSeqNo);
                 session.SendResponse(new ReconnectResponse
                 {
                     ReconnectToken = request.Token,
-                    RequestNo = Session.LastClientPacketNo(player.PlayerData.Id, request.LastMsgSeqNo)
+                    RequestNo = reconnectRequestNo
                 }, packet.Id);
                 session.GuildIdentityReady = true;
                 BossModule.ReconcileReconnect(session);
@@ -929,6 +931,7 @@ namespace AscNet.GameServer.Handlers
 
         private static void SendNotifyLogin(Session session, NotifyLogin payload)
         {
+            Game.ClientRegionTables.FilterLogin(session.player.ClientRegion, payload);
             if (session.IsAndroidClient)
                 session.SendPush("NotifyLogin", AndroidNotifyLoginSerializer.Serialize(payload, isAndroid: true));
             else

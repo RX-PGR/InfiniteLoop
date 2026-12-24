@@ -17,6 +17,7 @@ namespace AscNet.SDKServer.Controllers
         // Set by the Android launcher's setup.sh for on-device runs: the Android gate then signs in as the account the
         // launcher chose. A hosted server never sets it, so nothing there depends on which account was used last.
         private const string AndroidLocalModeEnv = "ASCNET_ANDROID_LOCAL_MODE";
+        private const string AndroidMultiAccountEnv = "ASCNET_ANDROID_MULTI_ACCOUNT";
         private const string AuthRateLimitPerMinEnv = "ASCNET_AUTH_RATE_LIMIT_PER_MIN";
         private const string RateLimitLoopbackEnv = "ASCNET_RATE_LIMIT_LOOPBACK";
         private const int DefaultAuthRateLimitPerMin = 20;
@@ -75,10 +76,23 @@ namespace AscNet.SDKServer.Controllers
                 try
                 {
                     bool androidGate = ClientRegions.IsAndroidGatePath(ctx.Request.Path.Value);
-                    bool cnGate = ClientRegions.FromGatePath(ctx.Request.Path.Value) == "cn"
+                    string? gateRegion = ClientRegions.FromGatePath(ctx.Request.Path.Value);
+                    bool cnGate = gateRegion == "cn"
                         || string.Equals(region, "cn", StringComparison.OrdinalIgnoreCase);
                     Account? account;
-                    if (androidGate && !cnGate && AndroidLocalMode && Account.AndroidSelectedAccount() is { } picked)
+                    if (androidGate && AndroidLocalMode && AndroidMultiAccount)
+                    {
+                        account = Account.FromToken(token);
+                        if (account is null
+                            && ctx.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote)
+                            && TryAndroidSdkLogin(ctx)
+                            && KuroSdkController.ResolveAndroidSdkAccessAccount(token, gateRegion ?? "en") is { } sdkAccount
+                            && (userId <= 0 || userId == sdkAccount.Uid))
+                        {
+                            account = sdkAccount;
+                        }
+                    }
+                    else if (androidGate && !cnGate && AndroidLocalMode && Account.AndroidSelectedAccount() is { } picked)
                     {
                         account = picked;
                     }
@@ -92,7 +106,7 @@ namespace AscNet.SDKServer.Controllers
                             account = selected;
                     }
 
-                    if (account is null && !cnGate)
+                    if (account is null && !cnGate && !(androidGate && AndroidLocalMode && AndroidMultiAccount))
                         account = GateFallbackAccount(userId, androidGate);
 
                     if (account is null)
@@ -127,6 +141,7 @@ namespace AscNet.SDKServer.Controllers
         }
 
         private static bool AndroidLocalMode => Environment.GetEnvironmentVariable(AndroidLocalModeEnv) == "1";
+        private static bool AndroidMultiAccount => Environment.GetEnvironmentVariable(AndroidMultiAccountEnv) == "1";
 
         // Engineering limit, not a retail protocol constant: the runner sends only username/password,
         // and AuthRequest adds only a token (generated as a 64-character hex string). 16 KiB leaves ample

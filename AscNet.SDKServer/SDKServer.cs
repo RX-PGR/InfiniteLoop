@@ -127,13 +127,22 @@ namespace AscNet.SDKServer
                 }
                 catch (Exception ex)
                 {
-                    log.Error($"Request failed: {ex.GetType().Name}");
+                    string ct = context.Request.ContentType ?? "<null>";
+                    string cl = context.Request.ContentLength?.ToString() ?? "<null>";
+                    string te = context.Request.Headers["Transfer-Encoding"].FirstOrDefault() ?? "<null>";
+                    string expect = context.Request.Headers["Expect"].FirstOrDefault() ?? "<null>";
+                    string ua = context.Request.Headers["User-Agent"].FirstOrDefault() ?? "<null>";
+                    log.Error($"Request failed: {ex.GetType().Name} msg={ex.Message} inner={ex.InnerException?.GetType().Name}:{ex.InnerException?.Message} proto={context.Request.Protocol} ct={ct} cl={cl} te={te} expect={expect} ua={ua}");
                     throw;
                 }
                 finally
                 {
                     if (!suppressedRoutes.Any(route => context.Request.Path == route))
-                        log.Info($"{context.Response.StatusCode} {context.Request.Method} {context.Request.Path}");
+                    {
+                        string remote = context.Connection.RemoteIpAddress?.ToString() ?? "?";
+                        string host = context.Request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? context.Request.Host.Value ?? "";
+                        log.Info($"{context.Response.StatusCode} {context.Request.Method} {context.Request.Path} from={remote} host={host}");
+                    }
                 }
             }
         }

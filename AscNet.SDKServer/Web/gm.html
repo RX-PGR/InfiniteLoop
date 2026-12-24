@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>AscNet GM Console</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #121722;
+      --surface-2: #192131;
+      --border: #283349;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --danger: #ef4444;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Hiragino Sans", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 14, 20, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.3px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+    }
+    .badge.online { background: rgba(34, 197, 94, 0.16); color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+    .badge.offline { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    select, input, button {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      outline: none;
+    }
+    select:focus, input:focus { border-color: var(--accent); }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    button.danger:hover { background: rgba(239, 68, 68, 0.28); }
+    button.ghost { background: transparent; }
+    button.ghost:hover { background: var(--surface-2); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      gap: 16px;
+    }
+    .bar-card, .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+    .raw-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .raw-row input { flex: 1 1 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab {
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .cmd-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .cmd-title { font-size: 16px; font-weight: 700; }
+    .cmd-name { font-family: ui-monospace, monospace; font-size: 12px; color: #93c5fd; }
+    .cmd-help { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+    .action-box {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      margin-top: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .action-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #dbeafe;
+    }
+    .fields {
+      display: grid;
+      gap: 8px;
+    }
+    .field {
+      position: relative;
+      display: grid;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .field input, .field select { width: 100%; font-size: 13px; }
+    .suggest-list {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 100%;
+      z-index: 30;
+      background: #0f141e;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+      margin-top: 2px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    }
+    .suggest-item {
+      padding: 7px 10px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      border-bottom: 1px solid rgba(40, 51, 73, 0.55);
+    }
+    .suggest-item:hover { background: rgba(59, 130, 246, 0.22); }
+    .suggest-hint { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+    .action-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .preview {
+      font-family: ui-monospace, monospace;
+      font-size: 11.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .console {
+      background: #070a0f;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      max-height: 260px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .log-ok { color: #86efac; }
+    .log-err { color: #fca5a5; }
+    .log-meta { color: #93c5fd; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 13, 0.86);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      padding: 16px;
+    }
+    .modal {
+      width: 100%;
+      max-width: 380px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      display: grid;
+      gap: 12px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="ui-title">AscNet GM 控制台</span>
+      <span id="status-badge" class="badge">...</span>
+    </div>
+    <div class="controls">
+      <select id="player-select" aria-label="Player"></select>
+      <select id="lang-select" aria-label="Language">
+        <option value="zh-CN">简体中文</option>
+        <option value="zh-TW">繁體中文</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="ko">한국어</option>
+      </select>
+      <button id="refresh-btn" class="ghost" type="button"></button>
+      <button id="logout-btn" class="ghost hidden" type="button"></button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="bar-card">
+      <div class="raw-row">
+        <input id="raw-input" type="text" placeholder="/bc 99999" />
+        <button id="raw-run-btn" class="primary" type="button"></button>
+        <button id="quick-help-btn" class="ghost" type="button">/help</button>
+        <button id="quick-save-btn" class="ghost" type="button">/save</button>
+      </div>
+    </section>
+
+    <section class="bar-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong id="ui-output-title" style="font-size:13px;"></strong>
+        <button id="clear-log-btn" class="ghost" style="padding:4px 8px;font-size:12px;" type="button"></button>
+      </div>
+      <div id="console" class="console"></div>
+    </section>
+
+    <nav id="tabs" class="tabs"></nav>
+    <section id="cards" class="grid"></section>
+  </main>
+
+  <div id="auth-overlay" class="overlay hidden">
+    <form id="auth-form" class="modal">
+      <h3 id="ui-login-title" style="margin:0;"></h3>
+      <p id="ui-login-desc" style="margin:0;color:var(--muted);font-size:13px;"></p>
+      <input id="auth-password" type="password" autocomplete="current-password" required />
+      <div id="auth-error" style="color:#fca5a5;font-size:12.5px;" class="hidden"></div>
+      <button id="auth-submit" class="primary" type="submit"></button>
+    </form>
+  </div>
+
+  <script>
+    const UI = {
+      "zh-CN": {
+        title: "AscNet GM 控制台",
+        online: "在线",
+        offline: "离线可改档",
+        refresh: "刷新账号",
+        logout: "退出登录",
+        run: "执行",
+        runConfirm: "确认执行...",
+        rawRun: "发送指令",
+        rawPlaceholder: "直接输入任意斜杠指令，如 /bc 99999 或 /help item",
+        outputTitle: "执行结果日志",
+        clearLog: "清空日志",
+        optional: "可选",
+        searchHint: "可输入 ID 或名称关键词搜索",
+        confirmPrefix: "确认对当前账号执行以下高影响指令？",
+        loginTitle: "GM 控制台登录",
+        loginDesc: "请输入管理员密码以解锁 GM 网页控制台。",
+        loginBtn: "解锁进入",
+        loginPwdPlaceholder: "管理员密码",
+        loginFailed: "密码错误或无访问权限。",
+        readyLog: "GM 控制台已就绪。支持账号在线热更新与离线直接改档。",
+        noPlayers: "暂无已注册账号",
+        langSynced: "已同步该账号的游戏内指令语言为："
+      },
+      "zh-TW": {
+        title: "AscNet GM 控制台",
+        online: "線上",
+        offline: "離線可改檔",
+        refresh: "重新整理帳號",
+        logout: "登出",
+        run: "執行",
+        runConfirm: "確認執行...",
+        rawRun: "發送指令",
+        rawPlaceholder: "直接輸入任意斜線指令，如 /bc 99999 或 /help item",
+        outputTitle: "執行結果紀錄",
+        clearLog: "清空紀錄",
+        optional: "可選",
+        searchHint: "可輸入 ID 或名稱關鍵字搜尋",
+        confirmPrefix: "確認對目前帳號執行以下高影響指令？",
+        loginTitle: "GM 控制台登入",
+        loginDesc: "請輸入管理員密碼以解鎖 GM 網頁控制台。",
+        loginBtn: "解鎖進入",
+        loginPwdPlaceholder: "管理員密碼",
+        loginFailed: "密碼錯誤或無存取權限。",
+        readyLog: "GM 控制台已就緒。支援帳號線上熱更新與離線直接改檔。",
+        noPlayers: "暫無已註冊帳號",
+        langSynced: "已同步該帳號的遊戲內指令語言為："
+      },
+      "en": {
+        title: "AscNet GM Console",
+        online: "Online",
+        offline: "Offline Save",
+        refresh: "Refresh",
+        logout: "Lock",
+        run: "Run",
+        runConfirm: "Run...",
+        rawRun: "Send",
+        rawPlaceholder: "Type any command, e.g. /bc 99999 or /help item",
+        outputTitle: "Execution Log",
+        clearLog: "Clear",
+        optional: "optional",
+        searchHint: "Type ID or keyword to search",
+        confirmPrefix: "Execute this high-impact command on the selected account?",
+        loginTitle: "GM Console Login",
+        loginDesc: "Enter the admin password to unlock the GM web console.",
+        loginBtn: "Unlock",
+        loginPwdPlaceholder: "Admin password",
+        loginFailed: "Invalid password or access denied.",
+        readyLog: "GM Console ready. Supports both live online pushes and offline DB saves.",
+        noPlayers: "No accounts found",
+        langSynced: "Synced account in-game command language to: "
+      },
+      "ja": {
+        title: "AscNet GM コンソール",
+        online: "オンライン",
+        offline: "オフライン保存可",
+        refresh: "更新",
+        logout: "ロック",
+        run: "実行",
+        runConfirm: "実行...",
+        rawRun: "送信",
+        rawPlaceholder: "任意のコマンドを入力 (例: /bc 99999, /help item)",
+        outputTitle: "実行ログ",
+        clearLog: "クリア",
+        optional: "任意",
+        searchHint: "ID または名前で検索",
+        confirmPrefix: "選択中のアカウントに以下のコマンドを実行しますか？",
+        loginTitle: "GM コンソール ログイン",
+        loginDesc: "GM Web コンソールを開くには管理者パスワードを入力してください。",
+        loginBtn: "ログイン",
+        loginPwdPlaceholder: "管理者パスワード",
+        loginFailed: "パスワードが間違っているか権限がありません。",
+        readyLog: "GM コンソールの準備が完了しました。オンライン即時反映・オフライン保存に対応しています。",
+        noPlayers: "アカウントがありません",
+        langSynced: "アカウントのゲーム内コマンド言語を同期しました: "
+      },
+      "ko": {
+        title: "AscNet GM 콘솔",
+        online: "온라인",
+        offline: "오프라인 저장 가능",
+        refresh: "새로고침",
+        logout: "잠금",
+        run: "실행",
+        runConfirm: "실행...",
+        rawRun: "전송",
+        rawPlaceholder: "명령어 입력 (예: /bc 99999, /help item)",
+        outputTitle: "실행 로그",
+        clearLog: "지우기",
+        optional: "선택",
+        searchHint: "ID 또는 이름으로 검색",
+        confirmPrefix: "선택한 계정에 다음 명령어를 실행할까요?",
+        loginTitle: "GM 콘솔 로그인",
+        loginDesc: "GM 웹 콘솔을 잠금 해제하려면 관리자 비밀번호를 입력하세요.",
+        loginBtn: "잠금 해제",
+        loginPwdPlaceholder: "관리자 비밀번호",
+        loginFailed: "비밀번호가 올바르지 않거나 권한이 없습니다.",
+        readyLog: "GM 콘솔 준비 완료. 온라인 즉시 반영 및 오프라인 DB 저장을 지원합니다.",
+        noPlayers: "계정이 없습니다",
+        langSynced: "계정의 게임 내 명령어 언어를 동기화했습니다: "
+      }
+    };
+
+    const state = {
+      lang: localStorage.getItem("ascnet_gm_lang") || "zh-CN",
+      spec: null,
+      players: [],
+      selectedUid: Number(localStorage.getItem("ascnet_gm_uid") || "2"),
+      activeGroup: null,
+      authRequired: false
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function uiText(key) {
+      return (UI[state.lang] || UI["en"])[key] || UI["en"][key] || key;
+    }
+
+    function specText(key) {
+      const entry = state.spec?.text?.[key];
+      if (!entry) return key || "";
+      return entry[state.lang] || entry["en"] || key;
+    }
+
+    function appendLog(line, kind = "ok", meta = "") {
+      const box = $("console");
+      const ts = new Date().toLocaleTimeString();
+      const row = document.createElement("div");
+      if (meta) {
+        const m = document.createElement("span");
+        m.className = "log-meta";
+        m.textContent = `[${ts}] ${meta}\n`;
+        row.appendChild(m);
+      }
+      const body = document.createElement("span");
+      body.className = kind === "err" ? "log-err" : "log-ok";
+      body.textContent = line;
+      row.appendChild(body);
+      row.appendChild(document.createTextNode("\n\n"));
+      box.prepend(row);
+    }
+
+    async function api(url, opts = {}) {
+      const resp = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        showAuthModal(true);
+        throw new Error("Unauthorized");
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok && !data.message && !data.msg) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      return { ok: resp.ok, status: resp.status, data };
+    }
+
+    function showAuthModal(show) {
+      $("auth-overlay").classList.toggle("hidden", !show);
+      if (show) $("auth-password").focus();
+    }
+
+    function applyStaticTranslations() {
+      document.documentElement.lang = state.lang;
+      $("lang-select").value = state.lang;
+      $("ui-title").textContent = uiText("title");
+      $("refresh-btn").textContent = uiText("refresh");
+      $("logout-btn").textContent = uiText("logout");
+      $("raw-run-btn").textContent = uiText("rawRun");
+      $("raw-input").placeholder = uiText("rawPlaceholder");
+      $("ui-output-title").textContent = uiText("outputTitle");
+      $("clear-log-btn").textContent = uiText("clearLog");
+      $("ui-login-title").textContent = uiText("loginTitle");
+      $("ui-login-desc").textContent = uiText("loginDesc");
+      $("auth-submit").textContent = uiText("loginBtn");
+      $("auth-password").placeholder = uiText("loginPwdPlaceholder");
+      $("logout-btn").classList.toggle("hidden", !state.authRequired);
+      updatePlayerBadge();
+    }
+
+    function updatePlayerBadge() {
+      const badge = $("status-badge");
+      const p = state.players.find(x => x.uid === state.selectedUid);
+      if (!p) {
+        badge.textContent = "-";
+        badge.className = "badge";
+        return;
+      }
+      badge.textContent = `#${p.uid} ${p.online ? uiText("online") : uiText("offline")}`;
+      badge.className = `badge ${p.online ? "online" : "offline"}`;
+    }
+
+    function renderPlayers() {
+      const sel = $("player-select");
+      sel.innerHTML = "";
+      if (!state.players.length) {
+        const opt = document.createElement("option");
+        opt.textContent = uiText("noPlayers");
+        sel.appendChild(opt);
+        updatePlayerBadge();
+        return;
+      }
+      if (!state.players.some(p => p.uid === state.selectedUid)) {
+        state.selectedUid = state.players[0].uid;
+      }
+      for (const p of state.players) {
+        const opt = document.createElement("option");
+        opt.value = String(p.uid);
+        const tag = p.online ? uiText("online") : uiText("offline");
+        opt.textContent = `#${p.uid} ${p.username} (${p.name || "-"} · Lv.${p.level}) [${tag}]`;
+        sel.appendChild(opt);
+      }
+      sel.value = String(state.selectedUid);
+      updatePlayerBadge();
+    }
+
+    function buildCommandLine(cmd, action, values) {
+      const fieldsById = Object.fromEntries((action.fields || []).map(f => [f.id, f]));
+      const parts = [];
+      let gap = false;
+      for (const tok of action.line || []) {
+        const m = tok.match(/^\{(\w+)\}$/);
+        if (!m) {
+          parts.push(tok);
+          continue;
+        }
+        const f = fieldsById[m[1]];
+        const v = (values[m[1]] ?? "").trim();
+        if (!v) {
+          if (!f?.optional) return { line: null, missing: f?.label };
+          gap = true;
+        } else if (gap) {
+          return { line: null, missing: f?.label };
+        } else {
+          parts.push(v);
+        }
+      }
+      return { line: parts.length ? `${cmd.cmd} ${parts.join(" ")}` : cmd.cmd };
+    }
+
+    function renderTabs() {
+      const tabs = $("tabs");
+      tabs.innerHTML = "";
+      const groups = state.spec?.groups || [];
+      if (!groups.length) return;
+      if (!state.activeGroup || !groups.some(g => g.id === state.activeGroup)) {
+        state.activeGroup = groups[0].id;
+      }
+      for (const g of groups) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `tab ${g.id === state.activeGroup ? "active" : ""}`;
+        btn.textContent = specText(`g.${g.id}`);
+        btn.onclick = () => {
+          state.activeGroup = g.id;
+          renderTabs();
+          renderCards();
+        };
+        tabs.appendChild(btn);
+      }
+    }
+
+    function attachLookup(input, getKind, onPick) {
+      let timer = null;
+      let listEl = null;
+      const close = () => {
+        if (listEl) { listEl.remove(); listEl = null; }
+      };
+      const search = async () => {
+        const kind = getKind();
+        if (!kind) return;
+        try {
+          const q = encodeURIComponent(input.value.trim());
+          const { data } = await api(`/api/gm/lookup?kind=${encodeURIComponent(kind)}&q=${q}&uid=${state.selectedUid}`);
+          close();
+          const items = data.items || [];
+          if (!items.length) return;
+          listEl = document.createElement("div");
+          listEl.className = "suggest-list";
+          for (const item of items) {
+            const row = document.createElement("div");
+            row.className = "suggest-item";
+            const left = document.createElement("span");
+            left.textContent = `${item.name} (#${item.id})`;
+            const right = document.createElement("span");
+            right.className = "suggest-hint";
+            right.textContent = item.hint || "";
+            row.append(left, right);
+            row.onmousedown = (e) => {
+              e.preventDefault();
+              input.value = String(item.id);
+              onPick(String(item.id));
+              close();
+            };
+            listEl.appendChild(row);
+          }
+          input.parentElement.appendChild(listEl);
+        } catch {
+          close();
+        }
+      };
+      input.addEventListener("focus", () => search());
+      input.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(search, 160);
+      });
+      input.addEventListener("blur", () => setTimeout(close, 150));
+    }
+
+    function renderCards() {
+      const wrap = $("cards");
+      wrap.innerHTML = "";
+      const group = (state.spec?.groups || []).find(g => g.id === state.activeGroup);
+      if (!group) return;
+
+      for (const cmd of group.commands) {
+        const card = document.createElement("article");
+        card.className = "card";
+
+        const head = document.createElement("div");
+        head.className = "cmd-head";
+        const title = document.createElement("div");
+        title.className = "cmd-title";
+        title.textContent = specText(`c.${cmd.cmd}`);
+        const cname = document.createElement("div");
+        cname.className = "cmd-name";
+        cname.textContent = `/${cmd.cmd}`;
+        head.append(title, cname);
+
+        const help = document.createElement("div");
+        help.className = "cmd-help";
+        help.textContent = specText(`c.${cmd.cmd}.help`);
+
+        card.append(head, help);
+
+        for (const action of cmd.actions) {
+          const box = document.createElement("div");
+          box.className = "action-box";
+          const aTitle = document.createElement("div");
+          aTitle.className = "action-title";
+          aTitle.textContent = specText(`a.${cmd.cmd}.${action.id}`);
+          box.appendChild(aTitle);
+
+          const values = {};
+          const inputs = {};
+          const fieldsEl = document.createElement("div");
+          fieldsEl.className = "fields";
+
+          const preview = document.createElement("div");
+          preview.className = "preview";
+
+          const updatePreview = () => {
+            const res = buildCommandLine(cmd, action, values);
+            preview.textContent = res.line ? `/${res.line}` : `/${cmd.cmd} ...`;
+          };
+
+          for (const field of action.fields || []) {
+            const fWrap = document.createElement("div");
+            fWrap.className = "field";
+            const label = document.createElement("label");
+            const leftLbl = document.createElement("span");
+            leftLbl.textContent = specText(field.label);
+            const rightLbl = document.createElement("span");
+            rightLbl.textContent = field.optional ? uiText("optional") : "*";
+            label.append(leftLbl, rightLbl);
+            fWrap.appendChild(label);
+
+            let control;
+            if (field.kind === "choice") {
+              control = document.createElement("select");
+              if (field.optional) {
+                const emptyOpt = document.createElement("option");
+                emptyOpt.value = "";
+                emptyOpt.textContent = "-";
+                control.appendChild(emptyOpt);
+              }
+              for (const ch of field.choices || []) {
+                const opt = document.createElement("option");
+                opt.value = ch;
+                opt.textContent = ch;
+                control.appendChild(opt);
+              }
+              values[field.id] = field.optional ? "" : (field.sample || (field.choices || [])[0] || "");
+              control.value = values[field.id];
+              control.onchange = () => {
+                values[field.id] = control.value;
+                updatePreview();
+              };
+            } else {
+              control = document.createElement("input");
+              control.type = "text";
+              const hint = field.hint ? specText(field.hint) : "";
+              const hasLookup = Boolean(field.lookup || field.lookupBy);
+              control.placeholder = hasLookup
+                ? (hint ? `${hint} · ${uiText("searchHint")}` : uiText("searchHint"))
+                : (hint || (field.sample ? `e.g. ${field.sample}` : ""));
+              values[field.id] = "";
+              control.oninput = () => {
+                values[field.id] = control.value;
+                updatePreview();
+              };
+              if (hasLookup) {
+                attachLookup(
+                  control,
+                  () => field.lookup || (field.lookupBy ? values[field.lookupBy] : ""),
+                  (picked) => {
+                    values[field.id] = picked;
+                    updatePreview();
+                  }
+                );
+              }
+            }
+            inputs[field.id] = control;
+            fWrap.appendChild(control);
+            fieldsEl.appendChild(fWrap);
+          }
+
+          if ((action.fields || []).length) box.appendChild(fieldsEl);
+
+          const footer = document.createElement("div");
+          footer.className = "action-footer";
+          updatePreview();
+          const runBtn = document.createElement("button");
+          runBtn.type = "button";
+          runBtn.className = action.confirm ? "danger" : "primary";
+          runBtn.textContent = action.confirm ? uiText("runConfirm") : uiText("run");
+          runBtn.onclick = async () => {
+            const built = buildCommandLine(cmd, action, values);
+            if (!built.line) {
+              appendLog(`${specText(built.missing || "")} (${uiText("optional") === "optional" ? "required" : "必填"})`, "err", `/${cmd.cmd}`);
+              return;
+            }
+            if (action.confirm) {
+              const warn = specText(action.confirm);
+              if (!window.confirm(`${uiText("confirmPrefix")}\n\n/${built.line}\n\n${warn}`)) return;
+            }
+            await executeRawLine("/" + built.line);
+          };
+          footer.append(preview, runBtn);
+          box.appendChild(footer);
+          card.appendChild(box);
+        }
+
+        wrap.appendChild(card);
+      }
+    }
+
+    async function executeRawLine(rawLine) {
+      const line = rawLine.trim();
+      if (!line) return;
+      try {
+        const { ok, data } = await api("/api/gm/exec", {
+          method: "POST",
+          body: JSON.stringify({
+            uid: state.selectedUid,
+            rawLine: line,
+            lang: state.lang
+          })
+        });
+        const mode = data.online ? uiText("online") : uiText("offline");
+        appendLog(data.message || "OK", ok ? "ok" : "err", `#${state.selectedUid} [${mode}] ${line}`);
+        if (line.toLowerCase().startsWith("/level") || line.toLowerCase().startsWith("/lang")) {
+          await loadPlayers();
+        }
+      } catch (err) {
+        if (err.message !== "Unauthorized") {
+          appendLog(String(err), "err", line);
+        }
+      }
+    }
+
+    async function loadPlayers() {
+      const { data } = await api("/api/gm/players");
+      state.players = data.players || [];
+      renderPlayers();
+    }
+
+    async function loadBootstrap() {
+      const [specResp, playersResp] = await Promise.all([
+        api("/api/gm/spec"),
+        api("/api/gm/players")
+      ]);
+      state.spec = specResp.data;
+      state.players = playersResp.data.players || [];
+      renderPlayers();
+      renderTabs();
+      renderCards();
+    }
+
+    async function init() {
+      applyStaticTranslations();
+      const status = await fetch("/api/gm/auth/status", { credentials: "same-origin" }).then(r => r.json());
+      state.authRequired = Boolean(status.authRequired);
+      applyStaticTranslations();
+      if (state.authRequired && !status.authenticated) {
+        showAuthModal(true);
+        return;
+      }
+      await loadBootstrap();
+      appendLog(uiText("readyLog"), "ok");
+    }
+
+    $("auth-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("auth-error").classList.add("hidden");
+      const pwd = $("auth-password").value;
+      const resp = await fetch("/api/gm/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd })
+      });
+      if (!resp.ok) {
+        $("auth-error").textContent = uiText("loginFailed");
+        $("auth-error").classList.remove("hidden");
+        return;
+      }
+      $("auth-password").value = "";
+      showAuthModal(false);
+      await loadBootstrap();
+      appendLog(uiText("readyLog"), "ok");
+    };
+
+    $("logout-btn").onclick = async () => {
+      await fetch("/api/gm/auth/logout", { method: "POST", credentials: "same-origin" });
+      showAuthModal(true);
+    };
+
+    $("refresh-btn").onclick = () => loadPlayers();
+    $("clear-log-btn").onclick = () => { $("console").innerHTML = ""; };
+    $("player-select").onchange = (e) => {
+      state.selectedUid = Number(e.target.value);
+      localStorage.setItem("ascnet_gm_uid", String(state.selectedUid));
+      updatePlayerBadge();
+    };
+    $("lang-select").onchange = async (e) => {
+      state.lang = e.target.value;
+      localStorage.setItem("ascnet_gm_lang", state.lang);
+      applyStaticTranslations();
+      renderPlayers();
+      renderTabs();
+      renderCards();
+      if (state.selectedUid > 0) {
+        try {
+          await api("/api/gm/lang", {
+            method: "POST",
+            body: JSON.stringify({ uid: state.selectedUid, lang: state.lang })
+          });
+          appendLog(uiText("langSynced") + state.lang, "ok", `#${state.selectedUid}`);
+        } catch {}
+      }
+    };
+
+    $("raw-run-btn").onclick = () => executeRawLine($("raw-input").value);
+    $("raw-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") executeRawLine($("raw-input").value);
+    });
+    $("quick-help-btn").onclick = () => executeRawLine("/help");
+    $("quick-save-btn").onclick = () => executeRawLine("/save");
+
+    init().catch(err => appendLog(String(err), "err"));
+  </script>
+</body>
+</html>

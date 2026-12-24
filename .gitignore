@@ -408,3 +408,6 @@ Resources/table.pre-4.7.7/
 # direnv cache and local editor state
 .direnv/
 .vscode/
+
+# local sqlite runtime databases
+Resources/Data/*.db*

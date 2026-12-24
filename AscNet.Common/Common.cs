@@ -3,6 +3,7 @@ using Config.Net;
 using MongoDB.Bson.Serialization.Conventions;
 using MongoDB.Driver;
 using AscNet.Common.Database;
+using AscNet.Common.Database.Sqlite;
 
 namespace AscNet.Common
 {
@@ -27,26 +28,40 @@ namespace AscNet.Common
     public static class Common
     {
         public static readonly IConfig config;
-        private static readonly MongoClient mongoClient;
+        private static readonly IMongoClient dbClient;
         public static readonly IMongoDatabase db;
 
         static Common()
         {
             config = new ConfigurationBuilder<IConfig>().UseJsonFile("Configs/config.json").Build();
-            
-            string? androidPasswordFile = Environment.GetEnvironmentVariable("ASCNET_ANDROID_MONGO_PASSWORD_FILE");
-            mongoClient = new(
-               new MongoClientSettings
-               {
-                   Server = new MongoServerAddress(config.Database.Host, config.Database.Port),
-                   ServerSelectionTimeout = TimeSpan.FromSeconds(2),
-                   ClusterConfigurator = MongoCommandMetrics.Configure,
-                   Credential = string.IsNullOrEmpty(androidPasswordFile) ? null
-                       : MongoCredential.CreateCredential(config.Database.Name, "cradle_local",
-                           File.ReadAllText(androidPasswordFile).Trim())
-               }
-           );
-           db = mongoClient.GetDatabase(config.Database.Name);
+
+            string backend = Environment.GetEnvironmentVariable("ASCNET_DB_BACKEND") ?? "sqlite";
+            if (string.Equals(backend, "mongo", StringComparison.OrdinalIgnoreCase))
+            {
+                string? androidPasswordFile = Environment.GetEnvironmentVariable("ASCNET_ANDROID_MONGO_PASSWORD_FILE");
+                dbClient = new MongoClient(
+                    new MongoClientSettings
+                    {
+                        Server = new MongoServerAddress(config.Database.Host, config.Database.Port),
+                        ServerSelectionTimeout = TimeSpan.FromSeconds(2),
+                        ClusterConfigurator = MongoCommandMetrics.Configure,
+                        Credential = string.IsNullOrEmpty(androidPasswordFile) ? null
+                            : MongoCredential.CreateCredential(config.Database.Name, "cradle_local",
+                                File.ReadAllText(androidPasswordFile).Trim())
+                    }
+                );
+            }
+            else
+            {
+                string? configuredPath = Environment.GetEnvironmentVariable("ASCNET_SQLITE_PATH");
+                if (string.IsNullOrWhiteSpace(configuredPath))
+                    configuredPath = config.Database.SqlitePath;
+                if (string.IsNullOrWhiteSpace(configuredPath))
+                    configuredPath = Path.Combine(Directory.GetCurrentDirectory(), "Data", $"{config.Database.Name}.db");
+                dbClient = new SqliteMongoClient(configuredPath, config.Database.Name);
+            }
+
+            db = dbClient.GetDatabase(config.Database.Name);
         }
 
         /*

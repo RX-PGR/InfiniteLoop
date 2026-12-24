@@ -32,20 +32,21 @@ namespace AscNet.GameServer.Commands
 
         public string? Validate()
         {
+            string lang = CommandI18n.GetLanguage(session);
             List<PropertyInfo> argsProperties = GetType().GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Where(x => x.GetCustomAttribute(typeof(ArgumentAttribute)) is not null).ToList();
             if (argsProperties.Where(x => (((ArgumentAttribute)x.GetCustomAttribute(typeof(ArgumentAttribute))!).Flags & ArgumentFlags.Optional) != ArgumentFlags.Optional).Count() > args.Length)
-                return "Invalid args length!";
+                return CommandI18n.T(lang, "validate.length");
 
             foreach (var argProp in argsProperties)
             {
                 ArgumentAttribute attr = (ArgumentAttribute)argProp.GetCustomAttribute(typeof(ArgumentAttribute))!;
                 if (attr.Position + 1 > args.Length && (attr.Flags & ArgumentFlags.Optional) != ArgumentFlags.Optional)
-                    return $"Argument {argProp.Name} is required!";
+                    return CommandI18n.T(lang, "validate.required", argProp.Name);
                 else if (attr.Position + 1 > args.Length)
                     continue; // Reflection order is not position order; later present arguments still bind.
 
                 if (!attr.Pattern.IsMatch(args[attr.Position]))
-                    return $"Argument {argProp.Name} is invalid!";
+                    return CommandI18n.T(lang, "validate.invalid", argProp.Name);
 
                 argProp.SetValue(this, args[attr.Position]);
             }
@@ -107,24 +108,25 @@ namespace AscNet.GameServer.Commands
 
         public override void Execute()
         {
+            string lang = CommandI18n.GetLanguage(session);
             if (!string.IsNullOrEmpty(CommandName))
             {
                 string commandName = CommandName.ToLowerInvariant();
                 Command? command = CommandFactory.CreateCommand(commandName, session, [], false);
                 if (command is null)
-                    throw new CommandMessageCallbackException($"Unknown command /{CommandName}.");
+                    throw new CommandMessageCallbackException(CommandI18n.T(lang, "help.unknown", CommandName));
 
                 List<(PropertyInfo Property, ArgumentAttribute Argument)> arguments = GetArguments(command);
                 StringBuilder details = new();
                 details.AppendLine(BuildUsage(commandName, arguments));
-                details.AppendLine(command.Help);
+                details.AppendLine(CommandI18n.GetCommandHelp(commandName, lang, command.Help));
                 foreach ((PropertyInfo property, ArgumentAttribute argument) in arguments)
-                    details.AppendLine($"{property.Name}: {argument.Description ?? "No description available."}");
+                    details.AppendLine($"{property.Name}: {argument.Description ?? CommandI18n.T(lang, "help.no_desc")}");
 
                 throw new CommandMessageCallbackException(details.ToString().TrimEnd());
             }
 
-            StringBuilder overview = new("Available commands:\n");
+            StringBuilder overview = new(CommandI18n.T(lang, "help.available") + "\n");
             foreach (string commandName in CommandFactory.commands.Keys.Order(StringComparer.Ordinal))
             {
                 Command? command = CommandFactory.CreateCommand(commandName, session, [], false);
@@ -133,9 +135,9 @@ namespace AscNet.GameServer.Commands
 
                 overview.Append(BuildUsage(commandName, GetArguments(command)));
                 overview.Append(" — ");
-                overview.AppendLine(command.Help);
+                overview.AppendLine(CommandI18n.GetCommandHelp(commandName, lang, command.Help));
             }
-            overview.Append("Use /help <command> for details.");
+            overview.Append(CommandI18n.T(lang, "help.footer"));
 
             throw new CommandMessageCallbackException(overview.ToString());
         }

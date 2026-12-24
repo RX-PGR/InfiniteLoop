@@ -144,9 +144,23 @@ namespace AscNet.Common.Database
                 || collection.Find(x => x.Username == username).Any();
         }
 
+        public static bool SetCommandLang(long uid, string? commandLang)
+        {
+            UpdateResult result = collection.UpdateOne(
+                Builders<Account>.Filter.Eq(x => x.Uid, uid),
+                string.IsNullOrEmpty(commandLang)
+                    ? Builders<Account>.Update.Unset(x => x.CommandLang)
+                    : Builders<Account>.Update.Set(x => x.CommandLang, commandLang));
+            return result.IsAcknowledged && result.MatchedCount > 0;
+        }
+
         [BsonElement("deletion_pending")]
         [BsonIgnoreIfDefault]
         public bool DeletionPending { get; set; }
+
+        [BsonElement("command_lang")]
+        [BsonIgnoreIfNull]
+        public string? CommandLang { get; set; }
 
         [BsonId]
         public ObjectId Id { get; set; }
