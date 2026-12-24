@@ -1,16 +1,74 @@
-# InfiniteLoop
+# InfiniteLoop (RX-PGR)
 
-<img width="1500" height="500" alt="image" src="https://github.com/user-attachments/assets/4f627927-7078-49cb-9ce9-67244b87acbf" />
+<img width="1500" height="500" alt="image" src="https://github.com/user-attachments/assets/4f627927-7078-49cb-9ce9-6edf1dc49008" />
 
+Play **Punishing: Gray Raven** on your own PC or Android device, against a private server. This repository (`RX-PGR/InfiniteLoop`) merges upstream [reiserFSs/InfiniteLoop](https://github.com/reiserFSs/InfiniteLoop) with local-first enhancements (built-in SQLite backend with zero external DB setup, `/gm` Web GM console, multi-language GM commands, CN region filtering, and Android KuroSDK compatibility).
 
+For Android clients, pair with the dedicated PGR proxy module: **[RX-PGR/InfiniteLoop-Proxy](https://github.com/RX-PGR/InfiniteLoop-Proxy)**.
 
-Play **Punishing: Gray Raven** on your own PC, against a private server that runs on your machine. InfiniteLoop is a branch of [AscNet](https://github.com/rafi1212122/AscNet).
+> **InfiniteLoop is free.** This is a fan project, not an official service. Everything runs locally or on your own private server.
 
-This is a fan project, not an official service. Everything runs locally: your progress is stored on your computer, and there are no other players unless you share your server.
+---
 
-> **InfiniteLoop is free.** It runs on your own PC, and the only official source is this repository and its [releases](https://github.com/reiserFSs/InfiniteLoop/releases). If anyone charged you to play, to download it, or for access to a server they run, you were scammed. Please [report it](https://github.com/reiserFSs/InfiniteLoop/issues/new/choose) or tell us on [Discord](https://discord.gg/UVzx3rRkdK).
+## 中文部署与使用指南
 
-## What you need
+### 1. 仓库合并与新增特性
+
+- **开箱即用 SQLite 后端**：默认使用内嵌 SQLite 数据库（`ASCNET_DB_BACKEND=sqlite`，默认路径 `Resources/Data/asc_net.db`），无需安装配置 MongoDB；如需切回 MongoDB，可设置环境变量 `ASCNET_DB_BACKEND=mongo`。
+- **内置 Web GM 后台（`/gm`）**：启动服务端后在浏览器或游戏内悬浮窗访问 `http://<服务器IP>:8080/gm`，可直接给指定 UID 执行 GM 指令、切换指令语言、发放角色/装备/道具等。
+- **内置数据库管理台（`/dbtool/`）**：本地访问 `http://127.0.0.1:8080/dbtool/`（启动日志会打印一次性令牌文件位置），支持查看、编辑、导入导出玩家存档。
+- **GM 指令多语言与扩展指令**：
+  - `/lang <en|zh-CN|zh-TW|ja|ko>`：切换服务端 GM 指令返回语言。
+  - `/level <等级|max>` 与 `/level honor <1-1000|max>`：设置指挥官等级与荣誉等级。
+- **国服（CN）客户端表过滤与 Android KuroSDK 兼容**：内置 `Resources/regions/cn/excluded_ids.json` 过滤非国服资源 ID，支持全区服 Android 客户端登录与上游配置回写。
+
+### 2. 快速部署服务端
+
+#### 环境要求
+- **.NET 8 SDK**（Windows / Linux / macOS / Termux ARM64 均可）
+- 可选：仅当显式设置 `ASCNET_DB_BACKEND=mongo` 时需要本地或远程 MongoDB（`127.0.0.1:27017`）
+
+#### 从源码构建与启动
+
+```bash
+git clone https://github.com/RX-PGR/InfiniteLoop.git
+cd InfiniteLoop
+
+# 1. 构建服务端
+dotnet build AscNet/AscNet.csproj
+
+# 2. 启动服务端（默认使用 SQLite，监听 HTTP 8080 与游戏 TCP 2335）
+dotnet run --project AscNet/AscNet.csproj -- --urls http://0.0.0.0:8080
+```
+
+#### 常用环境变量
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ASCNET_DB_BACKEND` | `sqlite` | 数据库后端：`sqlite`（免依赖）或 `mongo` |
+| `ASCNET_SQLITE_PATH` | `Resources/Data/asc_net.db` | 自定义 SQLite 数据库文件路径 |
+| `ASCNET_GM_WEB_PASSWORD` | 空（仅本机免密） | 设置后，局域网/公网访问 `/gm` 需验证该密码 |
+| `ASCNET_ANDROID_LOCAL_MODE` | 未启用 | 设为 `1` 时启用 Android 本地单机辅助模式 |
+
+> **防火墙与配置提示**：若供手机或局域网设备连接，请放行服务端 **HTTP 端口（默认 `8080`）** 与 **TCP 游戏端口（默认 `2335`）**，并在 `Resources/Configs/config.json` 中确保 `GameServer.Host` 为客户端可访问的服务器 IP（而非 `127.0.0.1`）。
+
+### 3. 客户端连接与使用
+
+#### 方式 A：Android 客户端（推荐搭配 InfiniteLoop Proxy）
+1. 从 **[RX-PGR/InfiniteLoop-Proxy Releases](https://github.com/RX-PGR/InfiniteLoop-Proxy/releases)** 下载 `InfiniteLoopProxy-1.0.0.apk`。
+2. 通过 **LSPosed（Root）** 激活模块并勾选《战双帕弥什》，或通过 **LSPatch（免 Root）** 将模块嵌入战双 APK。
+3. 打开 **InfiniteLoop Proxy → 游戏 → 战双帕弥什**，开启代理并填写：
+   - **代理地址**：`http://<服务器IP>:8080`（手机本机运行服务端填 `http://127.0.0.1:8080`）
+   - **GM 地址（选填）**：`http://<服务器IP>:8080/gm`
+4. 保存配置后启动游戏；首次登录输入任意账号/密码即可自动注册，后续使用同一账号密码即可恢复存档。
+
+#### 方式 B：PC / Steam / 代理桥接
+- **Windows 启动器**：可使用上游 `AscNet.Launcher` 流程，或运行 `python3 run_steam.py` / `proxy.py` 将本地客户端流量转发到服务端 `8080` 端口。
+- **游戏内 GM 指令**：在游戏世界聊天框输入 `/help` 查看可用指令，或使用 `/gm` 网页控制台直接下发。
+
+---
+
+## What you need (English Guide)
 
 - A Windows 10/11 PC (64-bit). macOS and Linux work through CrossOver or Wine.
 - About 72 GB of free space if the launcher downloads the game for you.
@@ -143,7 +201,7 @@ Some things are missing or limited:
 
 For quick questions and help from other players, join the **[InfiniteLoop Discord](https://discord.gg/UVzx3rRkdK)** and post in `#player-support`. Remove passwords and tokens (`ReconnectToken`, `access_token`) from logs before posting them anywhere. Staff never DM you first or ask for payment, and the launcher only comes from this repository's releases.
 
-Confirmed, reproducible bugs go to [GitHub Issues](https://github.com/reiserFSs/InfiniteLoop/issues).
+Confirmed, reproducible bugs for this fork go to [GitHub Issues](https://github.com/RX-PGR/InfiniteLoop/issues).
 
 When you report a bug, include what you did, what happened, your game language, and these log files (`%LOCALAPPDATA%` is `C:\Users\<you>\AppData\Local`):
 
