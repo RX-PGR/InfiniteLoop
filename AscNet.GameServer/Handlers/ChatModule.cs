@@ -476,9 +476,10 @@ namespace AscNet.GameServer.Handlers
 
             if (content?.StartsWith('/') == true)
             {
+                string commandLang = CommandI18n.GetLanguage(session);
                 if (!PublicHostingPolicy.CanExecuteChatCommand(session.player.PlayerData.Id))
                 {
-                    commandFeedback = "Commands are disabled on this server.";
+                    commandFeedback = CommandI18n.T(commandLang, "chat.disabled");
                 }
                 else
                 {
@@ -490,24 +491,25 @@ namespace AscNet.GameServer.Handlers
                         Command? command = CommandFactory.CreateCommand(commandName, session, commandParts[1..]);
                         if (command is null)
                         {
-                            commandFeedback = $"Invalid command {commandName}, try /help";
+                            commandFeedback = CommandI18n.T(commandLang, "chat.invalid_command", commandName);
                         }
                         else
                         {
                             command.Execute();
-                            commandFeedback = "Command executed!";
+                            commandFeedback = CommandI18n.T(commandLang, "chat.executed");
                         }
                     }
                     catch (CommandMessageCallbackException ex)
                     {
-                        commandFeedback = ex.Message;
+                        commandFeedback = CommandI18n.LocalizeFeedback(CommandI18n.GetLanguage(session), ex.Message);
                     }
                     catch (Exception ex)
                     {
+                        string errDetail = CommandI18n.LocalizeFeedback(commandLang, ex.Message);
 #if DEBUG
-                        commandFeedback = $"Command {commandName} failed to execute!, " + ex;
+                        commandFeedback = CommandI18n.T(commandLang, "chat.failed", commandName, ex.ToString());
 #else
-                        commandFeedback = $"Command {commandName} failed to execute!, " + ex.Message;
+                        commandFeedback = CommandI18n.T(commandLang, "chat.failed", commandName, errDetail);
 #endif
                     }
                 }

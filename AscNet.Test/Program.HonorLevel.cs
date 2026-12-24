@@ -120,6 +120,36 @@ internal static partial class Program
         AssertEqual(true, CommanderModule.CheckCondition(c120, 844002), "Condition 844002 (10117: Honor 1) true at Lv. 120 Honor 1");
         AssertEqual(true, CommanderModule.CheckCondition(c120Zero, 844002), "Condition 844002 (10117: Honor 1) treats Honor 0 as 1 at Lv. 120");
 
+        // 6. /level honor <n|max> command
+        AscNet.GameServer.Commands.CommandFactory.commands.Clear();
+        AscNet.GameServer.Commands.CommandFactory.LoadCommands();
+        const long uid5 = 99_997;
+        AscNet.Common.Database.Player p5 = CreateDrawCompatibilityPlayer(uid5);
+        p5.PlayerData.Level = 80;
+        p5.PlayerData.HonorLevel = 1;
+        using (LoopbackSessionHarness h = new(CreateDrawCompatibilityCharacter(uid5), p5, CreateDrawCompatibilityInventory(uid5, []), "honor-level-cmd"))
+        {
+            h.Session.stage = CreateLoginAccountCompatibilityStage(uid5);
+            var cmd = AscNet.GameServer.Commands.CommandFactory.CreateCommand("level", h.Session, ["honor", "520"])!;
+            try { cmd.Execute(); } catch (AscNet.GameServer.Commands.CommandMessageCallbackException) { }
+            AssertEqual(120L, p5.PlayerData.Level, "/level honor raises Commandant level to 120 if below cap");
+            AssertEqual(520L, p5.PlayerData.HonorLevel, "/level honor 520 sets HonorLevel to 520");
+            List<(string Name, byte[] Content)> pushes = [];
+            while (h.TryReadAvailablePacket("honor cmd push", out Packet pkt))
+            {
+                Packet.Push push = MessagePackSerializer.Deserialize<Packet.Push>(pkt.Content);
+                pushes.Add((push.Name, push.Content));
+            }
+            AssertEqual(true, pushes.Any(p => p.Name == "NotifyPlayerLevel" && MessagePackSerializer.Deserialize<NotifyPlayerLevel>(p.Content).Level == 120),
+                "/level honor pushes NotifyPlayerLevel(120)");
+            AssertEqual(true, pushes.Any(p => p.Name == "NotifyHonorLevel" && MessagePackSerializer.Deserialize<NotifyHonorLevel>(p.Content).HonorLevel == 520),
+                "/level honor pushes NotifyHonorLevel(520)");
+
+            var maxCmd = AscNet.GameServer.Commands.CommandFactory.CreateCommand("level", h.Session, ["honor", "max"])!;
+            try { maxCmd.Execute(); } catch (AscNet.GameServer.Commands.CommandMessageCallbackException) { }
+            AssertEqual(1000L, p5.PlayerData.HonorLevel, "/level honor max sets HonorLevel to 1000");
+        }
+
         Console.WriteLine("Honor level compatibility tests passed.");
     }
 }

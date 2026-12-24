@@ -89,6 +89,7 @@ namespace AscNet.SDKServer.Controllers
             app.MapMethods("/sdkcom/v2/sys/europe/config.lg", ["GET", "POST"], HandleSystemConfig);
             app.MapGet("/sdkcom/v2/android/sys/europe/config.lg", HandleAndroidEuropeConfig);
             app.MapMethods("/sdkcom/v2/sys/conf.lg", ["GET", "POST"], HandleSystemConfig);
+            app.MapMethods("/sdkcom/v2/sys/conf/share.lg", ["GET", "POST"], HandleOk);
             app.MapGet("/sdkcom/v2/sys/player-config.json", HandlePlayerConfig);
             app.MapMethods("/sdkcom/v2/user/game/role.lg", ["GET", "POST"], HandleOk);
             app.MapMethods("/sdkcom/v2/heartbeat/tokenCheck.lg", ["GET", "POST"], HandleTokenCheck);
@@ -175,6 +176,93 @@ namespace AscNet.SDKServer.Controllers
             && grant.Revision == selection.Revision && grant.Region == region
             && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(grant.AccountToken), Encoding.UTF8.GetBytes(selection.Account.Token));
 
+        private static bool AndroidMultiAccount => Environment.GetEnvironmentVariable("ASCNET_ANDROID_MULTI_ACCOUNT") == "1";
+
+        private const long AndroidPersistentAutoTokenMs = 30L * 24 * 60 * 60 * 1000;
+        private const int AndroidMaxPersistedAutoTokensPerAccountRegion = 5;
+
+        private static IMongoCollection<BsonDocument> AndroidAutoTokenCollection =>
+            AscNet.Common.Common.db.GetCollection<BsonDocument>("android_auto_tokens");
+
+        private static void PersistAndroidAutoToken(Account account, string region, string autoToken)
+        {
+            long utcNowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            IMongoCollection<BsonDocument> col = AndroidAutoTokenCollection;
+            long expiresAt = utcNowMs + AndroidPersistentAutoTokenMs;
+            col.ReplaceOne(
+                Builders<BsonDocument>.Filter.Eq("_id", autoToken),
+                new BsonDocument
+                {
+                    ["_id"] = autoToken,
+                    ["uid"] = account.Uid,
+                    ["accountToken"] = account.Token,
+                    ["region"] = region,
+                    ["expiresAt"] = expiresAt,
+                    ["createdAt"] = utcNowMs
+                },
+                new ReplaceOptions { IsUpsert = true });
+
+            col.DeleteMany(Builders<BsonDocument>.Filter.Lte("expiresAt", utcNowMs));
+
+            List<BsonDocument> existing = col.Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("uid", account.Uid),
+                    Builders<BsonDocument>.Filter.Eq("region", region)))
+                .SortByDescending(doc => doc["createdAt"])
+                .ToList();
+            if (existing.Count > AndroidMaxPersistedAutoTokensPerAccountRegion)
+            {
+                foreach (BsonDocument stale in existing.Skip(AndroidMaxPersistedAutoTokensPerAccountRegion))
+                    col.DeleteOne(Builders<BsonDocument>.Filter.Eq("_id", stale["_id"]));
+            }
+        }
+
+        private static bool TryResolvePersistedAutoAccount(string token, string region, out Account? account)
+        {
+            long utcNowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            account = null;
+            BsonDocument? doc = AndroidAutoTokenCollection.Find(Builders<BsonDocument>.Filter.Eq("_id", token)).FirstOrDefault();
+            if (doc is null)
+                return false;
+
+            long expiresAt = doc.TryGetValue("expiresAt", out BsonValue expVal) && (expVal.IsInt64 || expVal.IsInt32) ? expVal.ToInt64() : 0;
+            string docRegion = doc.TryGetValue("region", out BsonValue regVal) && regVal.IsString ? regVal.AsString : string.Empty;
+            if (expiresAt <= utcNowMs || docRegion != region)
+            {
+                if (expiresAt <= utcNowMs)
+                    AndroidAutoTokenCollection.DeleteOne(Builders<BsonDocument>.Filter.Eq("_id", token));
+                return false;
+            }
+
+            long uid = doc.TryGetValue("uid", out BsonValue uidVal) && (uidVal.IsInt64 || uidVal.IsInt32) ? uidVal.ToInt64() : 0;
+            string storedToken = doc.TryGetValue("accountToken", out BsonValue tokVal) && tokVal.IsString ? tokVal.AsString : string.Empty;
+            Account? candidate = Account.FromUID(uid);
+            if (candidate is null || candidate.DeletionPending || string.IsNullOrEmpty(storedToken))
+                return false;
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(storedToken),
+                    Encoding.UTF8.GetBytes(candidate.Token)))
+                return false;
+
+            account = candidate;
+            return true;
+        }
+
+        private static bool TryResolveAndroidGrantAccount(AndroidGrant grant, string region, AndroidGrantKind kind, long now, out Account? account)
+        {
+            account = null;
+            if (grant.Kind != kind || grant.ExpiresAt <= now || grant.Region != region)
+                return false;
+            Account? candidate = Account.FromUID(grant.Uid);
+            if (candidate is null || candidate.DeletionPending)
+                return false;
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(grant.AccountToken),
+                    Encoding.UTF8.GetBytes(candidate.Token)))
+                return false;
+            account = candidate;
+            return true;
+        }
+
         private static IResult AndroidLoginResponse(HttpContext ctx, AndroidSelection selection)
         {
             long now = AndroidGrantClock();
@@ -189,16 +277,42 @@ namespace AscNet.SDKServer.Controllers
                 code = AddAndroidGrant(selection, region, AndroidGrantKind.Code, now + AndroidCodeSeconds * 1000L);
                 autoToken = AddAndroidGrant(selection, region, AndroidGrantKind.Auto, now + AndroidTokenSeconds * 1000L);
             }
+            if (AndroidMultiAccount && selection.Revision == "multi")
+                PersistAndroidAutoToken(account, region, autoToken);
             bool cn = ResolveTenant(ctx) == SdkTenant.Cn;
+            string uidText = account.Uid.ToString(CultureInfo.InvariantCulture);
             Dictionary<string, object> data = new()
             {
-                ["id"] = account.Uid, ["cuid"] = account.Uid.ToString(CultureInfo.InvariantCulture),
-                ["username"] = account.Username, ["loginType"] = cn ? 0 : 13,
-                ["code"] = code, ["autoToken"] = autoToken, ["firstLgn"] = 0,
-                ["sdkuserid"] = account.Uid.ToString(CultureInfo.InvariantCulture), ["bindDevSwitch"] = false,
-                ["showPaw"] = cn ? 0 : false
+                ["id"] = account.Uid,
+                ["cuid"] = uidText,
+                ["username"] = account.Username,
+                ["loginType"] = cn ? (RequestIntValue(ctx, "loginType") ?? 0) : 13,
+                ["code"] = code,
+                ["autoToken"] = autoToken,
+                ["firstLgn"] = 0,
+                ["sdkuserid"] = uidText,
+                ["bindDevSwitch"] = cn ? 0 : false,
+                ["showPaw"] = false
             };
-            if (cn) { data["age"] = CnSdkCompatibilityAge; data["phoneCheck"] = 0; data["idStat"] = 0; }
+            if (cn)
+            {
+                data["sdkUserId"] = uidText;
+                data["age"] = CnSdkCompatibilityAge;
+                data["email"] = $"{account.Username}@ascnet.local";
+                data["token"] = code;
+                data["accessToken"] = code;
+                data["autoTokenStatus"] = true;
+                data["phoneToken"] = code;
+                data["phoneCheck"] = 0;
+                data["phone"] = account.Username;
+                data["bindDevStat"] = 0;
+                data["idStat"] = 0;
+                data["bindDevMsg"] = string.Empty;
+                data["realNameMethod"] = 0;
+                data["thirdNickName"] = account.Username;
+                data["realNameUrl"] = string.Empty;
+                data["realNameKey"] = string.Empty;
+            }
             return Results.Json(new { code = 0, msg = "success", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), data });
         }
 
@@ -208,6 +322,20 @@ namespace AscNet.SDKServer.Controllers
             string? username = RequestValue(ctx, ResolveTenant(ctx) == SdkTenant.Cn ? "loginName" : "email");
             string? password = DecodeAndroidPassword(RequestValue(ctx, "password"));
             if (string.IsNullOrEmpty(username) || username.Length > 256 || password is null) return InvalidCredentials();
+            if (AndroidMultiAccount)
+            {
+                Account? existing = Account.FromUsername(username);
+                Account? account;
+                if (existing is null)
+                    account = Account.Create(username, password);
+                else if (existing.DeletionPending)
+                    return InvalidCredentials();
+                else
+                    account = Account.FromUsername(username, password);
+                return account is null || account.Uid is <= 0 or > int.MaxValue
+                    ? InvalidCredentials()
+                    : AndroidLoginResponse(ctx, new AndroidSelection(account, "multi"));
+            }
             AndroidSelection? selected = CurrentAndroidSelection();
             if (selected is null || selected.Account.Uid is <= 0 or > int.MaxValue || selected.Account.Username != username) return InvalidCredentials();
             Account? verified = Account.FromUsername(username, password);
@@ -223,6 +351,27 @@ namespace AscNet.SDKServer.Controllers
             string? region = ClientRegions.AndroidRegionFromPackage(RequestValue(ctx, "pkg"));
             string? token = region == "cn" ? RequestValue(ctx, "autoToken", "token") : RequestValue(ctx, "token", "autoToken");
             if (region is null || token is null || token.Length != 64) return InvalidCredentials();
+            if (AndroidMultiAccount)
+            {
+                long multiNow = AndroidGrantClock();
+                Account? account = null;
+                lock (AndroidGrantLock)
+                {
+                    PruneAndroidGrants(multiNow);
+                    if (AndroidGrants.TryGetValue(token, out AndroidGrant? grant)
+                        && TryResolveAndroidGrantAccount(grant, region, AndroidGrantKind.Auto, multiNow, out Account? memAccount)
+                        && memAccount is not null)
+                    {
+                        account = memAccount;
+                    }
+                }
+                if (account is null)
+                    TryResolvePersistedAutoAccount(token, region, out account);
+                SDKServer.log.Info($"[KuroSdk] auto.lg multi region={region} hit={account is not null} uid={account?.Uid ?? 0}");
+                if (account is null)
+                    return InvalidCredentials();
+                return AndroidLoginResponse(ctx, new AndroidSelection(account, "multi"));
+            }
             AndroidSelection? selected = CurrentAndroidSelection();
             if (selected is null) return InvalidCredentials();
             long now = AndroidGrantClock();
@@ -242,6 +391,22 @@ namespace AscNet.SDKServer.Controllers
             string? code = RequestValue(ctx, "code");
             string? region = ClientRegions.AndroidRegionFromPackage(RequestValue(ctx, "pkg"));
             if (region is null || code is null || code.Length != 64) return InvalidCredentials();
+            if (AndroidMultiAccount)
+            {
+                long multiNow = AndroidGrantClock();
+                string multiAccess;
+                lock (AndroidGrantLock)
+                {
+                    PruneAndroidGrants(multiNow);
+                    if (!AndroidGrants.TryGetValue(code, out AndroidGrant? grant)
+                        || !TryResolveAndroidGrantAccount(grant, region, AndroidGrantKind.Code, multiNow, out Account? account)
+                        || account is null)
+                        return InvalidCredentials();
+                    AndroidGrants.Remove(code);
+                    multiAccess = AddAndroidGrant(new AndroidSelection(account, "multi"), region, AndroidGrantKind.Access, multiNow + AndroidTokenSeconds * 1000L);
+                }
+                return AndroidAccessTokenResponse(region, multiAccess);
+            }
             AndroidSelection? selected = CurrentAndroidSelection();
             if (selected is null) return InvalidCredentials();
             long now = AndroidGrantClock();
@@ -254,7 +419,32 @@ namespace AscNet.SDKServer.Controllers
                 AndroidGrants.Remove(code);
                 access = AddAndroidGrant(selected, region, AndroidGrantKind.Access, now + AndroidTokenSeconds * 1000L);
             }
-            return Results.Json(new { code = 0, msg = "success", data = new { access_token = access, expires_in = AndroidTokenSeconds } });
+            return AndroidAccessTokenResponse(region, access);
+        }
+
+        private static IResult AndroidAccessTokenResponse(string region, string accessToken) => region == "cn"
+            ? Results.Json(new
+            {
+                code = 0,
+                msg = "success",
+                access_token = accessToken,
+                expires_in = AndroidTokenSeconds,
+                data = new { access_token = accessToken, expires_in = AndroidTokenSeconds }
+            })
+            : Results.Json(new { code = 0, msg = "success", data = new { access_token = accessToken, expires_in = AndroidTokenSeconds } });
+
+        internal static Account? ResolveAndroidSdkAccessAccount(string? token, string region)
+        {
+            if (token is null || token.Length != 64) return null;
+            long now = AndroidGrantClock();
+            lock (AndroidGrantLock)
+            {
+                PruneAndroidGrants(now);
+                return AndroidGrants.TryGetValue(token, out AndroidGrant? grant)
+                    && TryResolveAndroidGrantAccount(grant, region, AndroidGrantKind.Access, now, out Account? account)
+                    ? account
+                    : null;
+            }
         }
 
         internal static bool IsAndroidSdkAccessTokenValid(Account account, string? token, string region)
@@ -273,10 +463,12 @@ namespace AscNet.SDKServer.Controllers
         private static bool IsAndroidLocalSdk(HttpContext ctx)
         {
             string? region = ClientRegions.AndroidRegionFromPackage(RequestValue(ctx, "pkg"));
+            string? os = RequestValue(ctx, "os");
             return Environment.GetEnvironmentVariable("ASCNET_ANDROID_LOCAL_MODE") == "1"
                 && ctx.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote)
-                && ((region is "en" or "jp" or "tw" or "kr" && string.Equals(RequestValue(ctx, "os"), "Android", StringComparison.OrdinalIgnoreCase))
-                    || (region == "cn" && string.Equals(RequestValue(ctx, "os"), "AND", StringComparison.OrdinalIgnoreCase)));
+                && region is "en" or "jp" or "tw" or "kr" or "cn"
+                && (string.Equals(os, "Android", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(os, "AND", StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool AndroidRequestWithinLimit(HttpContext ctx)
@@ -431,7 +623,10 @@ namespace AscNet.SDKServer.Controllers
 
         private static IResult HandleSystemConfig(HttpContext ctx)
         {
-            if (IsAndroidLocalSdk(ctx))
+            bool androidLocal = IsAndroidLocalSdk(ctx);
+            SDKServer.log.Info(
+                $"[KuroSdk] sys/conf.lg androidLocal={androidLocal} pkg={RequestValue(ctx, "pkg") ?? "<null>"} os={RequestValue(ctx, "os") ?? "<null>"} ct={ctx.Request.ContentType ?? "<null>"} remote={ctx.Connection.RemoteIpAddress}");
+            if (androidLocal)
             {
                 if (!AndroidRequestWithinLimit(ctx)) return InvalidCredentials();
                 Dictionary<string, object> data = PlayerConfigData(ctx);

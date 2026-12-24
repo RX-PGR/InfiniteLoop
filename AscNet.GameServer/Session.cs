@@ -755,6 +755,7 @@ namespace AscNet.GameServer
         private static readonly object BigWorldPacketDumpLock = new();
         private readonly object outboundLock = new();
         private readonly PacketWriter writer;
+        private readonly bool offlineDetached;
         private const int PlayerOperationLockStripeCount = 1024;
         private static readonly object[] PlayerOperationLockStripes = Enumerable.Range(0, PlayerOperationLockStripeCount).Select(_ => new object()).ToArray();
         public Task Completion { get; private set; } = Task.CompletedTask;
@@ -764,27 +765,48 @@ namespace AscNet.GameServer
 
 
         public Session(string id, TcpClient tcpClient, IPAddress? remoteAddress = null)
+            : this(id, tcpClient, remoteAddress, offlineDetached: false)
+        {
+        }
+
+        private Session(string id, TcpClient tcpClient, IPAddress? remoteAddress, bool offlineDetached)
         {
             this.id = id;
             client = tcpClient;
+            this.offlineDetached = offlineDetached;
             RemoteAddress = remoteAddress;
-            try
+            if (!offlineDetached)
             {
-                RemoteAddress ??= (tcpClient.Client.RemoteEndPoint as IPEndPoint)?.Address;
-                client.ReceiveTimeout = GetConfiguredIdleTimeoutMs() ?? DefaultIdleTimeoutMs;
-                client.SendTimeout = DefaultSendTimeoutMs;
-            }
-            catch (SocketException)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
+                try
+                {
+                    RemoteAddress ??= (tcpClient.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                    client.NoDelay = true;
+                    client.ReceiveTimeout = GetConfiguredIdleTimeoutMs() ?? DefaultIdleTimeoutMs;
+                    client.SendTimeout = DefaultSendTimeoutMs;
+                    try
+                    {
+                        client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 15);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+                    }
+                    catch (SocketException) { }
+                    catch (PlatformNotSupportedException) { }
+                }
+                catch (SocketException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             }
             // TODO: add session based configuration? maybe from database?
             log = new(typeof(Session), id, LogLevel.DEBUG, LogLevel.DEBUG);
             log.LogLevelColor[LogLevel.INFO] = ConsoleColor.Cyan;
             writer = new PacketWriter(client, exception =>
             {
+                if (offlineDetached)
+                    return;
                 if (exception is not null)
                 {
                     log.Warn("Outbound packet delivery failed; disconnecting peer.", exception);
@@ -794,6 +816,15 @@ namespace AscNet.GameServer
                 }
                 DisconnectProtocol();
             });
+        }
+
+        internal static Session CreateOfflineCommandSession(Player player, Character character, Stage stage, Inventory inventory)
+        {
+            TcpClient dummyClient = new();
+            Session session = new($"gm-offline-{player.PlayerData.Id}", dummyClient, IPAddress.Loopback, offlineDetached: true);
+            session.Authenticate(player, character, stage, inventory);
+            session.GuildIdentityReady = true;
+            return session;
         }
 
         internal void MarkConnectionSlotAcquired() => Volatile.Write(ref connectionSlotHeld, 1);
@@ -1331,7 +1362,10 @@ namespace AscNet.GameServer
                             idleTimeout.CancelAfter(Timeout.Infinite);
                         }
                         if (len <= 0)
+                        {
+                            log.Debug($"ReadLoop EOF: len={len}");
                             break;
+                        }
 
                         prevBuf += len;
 
@@ -1466,7 +1500,9 @@ namespace AscNet.GameServer
                                                 {
                                                     // TODO: with new logger this will be unnecessary
                                                     if (ShouldLogPacket(requestName))
-                                                        log.Info($"Request received: nameLength={request.Name?.Length ?? 0}, contentBytes={request.Content?.Length ?? 0}, id={request.Id}");
+                                                        log.Info($"Request received: nameLength={request.Name?.Length ?? 0}, contentBytes={request.Content?.Length ?? 0}, id={request.Id}, no={packet.No}");
+                                                    else if (log.IsEnabled(LogLevel.DEBUG))
+                                                        log.Debug($"Heartbeat received: name={requestName}, id={request.Id}, no={packet.No}");
                                                     InvokeRequestHandler(requestPacketHandler, request);
                                                 }
                                                 else
@@ -1683,7 +1719,11 @@ namespace AscNet.GameServer
 
             string name = typeof(T).Name;
             if (!string.IsNullOrEmpty(region))
-                Game.ClientRegionTables.FilterTasks(region, push!);
+            {
+                if (Game.ClientRegionTables.ShouldSkipPush(region, push!))
+                    return;
+                Game.ClientRegionTables.FilterPush(region, push!);
+            }
 
             int payloadLen;
             if (BigWorldPacketDumpEnvEnabled && ShouldDumpBigWorldPacket(name))
@@ -2029,6 +2069,11 @@ namespace AscNet.GameServer
 
         private void Send(Packet packet)
         {
+            if (offlineDetached)
+            {
+                packet.ReleasePooledContent();
+                return;
+            }
             lock (outboundLock)
                 writer.Enqueue(packet);
         }

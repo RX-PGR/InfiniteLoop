@@ -1049,7 +1049,7 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.level",
          "sample": "60",
-         "regex": "^[0-9]+$|^max$"
+         "regex": "^[0-9]+$|^max$|^honor$"
         }
        ],
        "confirm": "w.level"
@@ -1058,6 +1058,27 @@ return require("XCommon/Json").decode([==[
        "id": "max",
        "line": [
         "max"
+       ]
+      },
+      {
+       "id": "honor",
+       "line": [
+        "honor",
+        "{value}"
+       ],
+       "fields": [
+        {
+         "id": "value",
+         "arg": "HonorValue",
+         "kind": "number",
+         "label": "f.honorLevel",
+         "hint": "f.amount.hint",
+         "sample": "520",
+         "regex": "^[0-9]+$|^max$",
+         "allow": [
+          "max"
+         ]
+        }
        ]
       }
      ]
@@ -1647,6 +1668,35 @@ return require("XCommon/Json").decode([==[
        ]
       }
      ]
+    },
+    {
+     "cmd": "lang",
+     "actions": [
+      {
+       "id": "set",
+       "line": [
+        "{language}"
+       ],
+       "fields": [
+        {
+         "id": "language",
+         "arg": "Language",
+         "kind": "choice",
+         "label": "f.lang",
+         "choices": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "ja",
+          "ko"
+         ],
+         "sample": "zh-CN",
+         "regex": "^(en|en-us|english|zh-cn|zh_cn|zh|cn|chs|zh-hans|zh-tw|zh_tw|tw|cht|hant|zh-hant|ja|ja-jp|jp|japanese|ko|ko-kr|kr|korean)$",
+         "optional": true
+        }
+       ]
+      }
+     ]
     }
    ]
   }
@@ -1869,7 +1919,13 @@ return require("XCommon/Json").decode([==[
   "a.account.build": {"en": "Apply meta build preset", "zh-TW": "套用主流配裝預設", "ko": "메타 빌드 프리셋 적용", "ja": "メタビルドプリセット適用", "zh-CN": "应用主流配装预设"},
   "a.account.presets": {"en": "List character presets", "zh-TW": "列出角色配裝預設", "ko": "캐릭터 프리셋 목록", "ja": "キャラのプリセット一覧", "zh-CN": "列出角色配装预设"},
   "f.preset": {"en": "Preset", "zh-TW": "預設", "ko": "프리셋", "ja": "プリセット", "zh-CN": "预设"},
-  "w.accountall": {"en": "This maxes Commandant level, currencies, coatings, all constructs, CUBs and GrayRavens meta gear (with weapon resonances, harmony and hypertune).", "zh-TW": "這會將指揮官等級、貨幣、塗裝、所有角色、方塊獸與 GrayRavens 主流裝備(含武器共鳴、諧振與超頻)全滿。", "ko": "지휘관 레벨, 재화, 코팅, 모든 캐릭터, 큐브 및 GrayRavens 메타 장비(무기 공명, 조율, 하이퍼튠 포함)가 최대가 됩니다.", "ja": "指揮官レベル、通貨、コーティング、全キャラ、キューブ、GrayRavensメタ装備(武器共鳴・調律・超頻込み)が最大になります。", "zh-CN": "这会将指挥官等级、货币、涂装、所有角色、方块兽与 GrayRavens 主流装备(含武器共鳴、谐振与超频)升满。"}
+  "w.accountall": {"en": "This maxes Commandant level, currencies, coatings, all constructs, CUBs and GrayRavens meta gear (with weapon resonances, harmony and hypertune).", "zh-TW": "這會將指揮官等級、貨幣、塗裝、所有角色、方塊獸與 GrayRavens 主流裝備(含武器共鳴、諧振與超頻)全滿。", "ko": "지휘관 레벨, 재화, 코팅, 모든 캐릭터, 큐브 및 GrayRavens 메타 장비(무기 공명, 조율, 하이퍼튠 포함)가 최대가 됩니다.", "ja": "指揮官レベル、通貨、コーティング、全キャラ、キューブ、GrayRavensメタ装備(武器共鳴・調律・超頻込み)が最大になります。", "zh-CN": "这会将指挥官等级、货币、涂装、所有角色、方块兽与 GrayRavens 主流装备(含武器共鳴、谐振与超频)升满。"},
+  "c.lang": {"en": "Command language", "zh-TW": "指令語言", "ko": "명령어 언어", "ja": "コマンド言語", "zh-CN": "指令语言"},
+  "c.lang.help": {"en": "View or switch the language of server GM command responses (en, zh-CN, zh-TW, ja, ko).", "zh-TW": "查看或切換伺服器 GM 指令回傳語言（en、zh-CN、zh-TW、ja、ko）。", "ko": "서버 GM 명령어 응답 언어를 확인하거나 전환합니다(en, zh-CN, zh-TW, ja, ko).", "ja": "サーバーGMコマンド応答の言語を確認または切り替えます（en, zh-CN、zh-TW、ja、ko）。", "zh-CN": "查看或切换服务器 GM 指令返回语言（en、zh-CN、zh-TW、ja、ko）。"},
+  "a.lang.set": {"en": "Switch language", "zh-TW": "切換語言", "ko": "언어 전환", "ja": "言語を切り替え", "zh-CN": "切换语言"},
+  "f.lang": {"en": "Language", "zh-TW": "語言", "ko": "언어", "ja": "言語", "zh-CN": "语言"},
+  "a.level.honor": {"en": "Set Honor Rank", "zh-TW": "設定榮譽等級", "ko": "명예 등급 설정", "ja": "名誉ランクを設定", "zh-CN": "设置荣誉等级"},
+  "f.honorLevel": {"en": "Honor Rank", "zh-TW": "榮譽等級", "ko": "명예 등급", "ja": "名誉ランク", "zh-CN": "荣誉等级"}
  }
 }
 ]==])

@@ -208,6 +208,77 @@ namespace AscNet.Test
                     await app.StopAsync();
                 }
 
+                // Multi-account Android mode: auto-creates new accounts on password login, verifies existing passwords,
+                // and resolves each gate request strictly to the authenticated account's access token.
+                string? previousMulti = Environment.GetEnvironmentVariable("ASCNET_ANDROID_MULTI_ACCOUNT");
+                Environment.SetEnvironmentVariable("ASCNET_ANDROID_LOCAL_MODE", "1");
+                Environment.SetEnvironmentVariable("ASCNET_ANDROID_MULTI_ACCOUNT", "1");
+                try
+                {
+                    await using WebApplication multiGate = CreateGateLoginTestApp();
+                    await using WebApplication multiSdk = CreateKuroSdkTestApp();
+                    await multiGate.StartAsync();
+                    await multiSdk.StartAsync();
+                    try
+                    {
+                        using HttpClient multiGateClient = new() { BaseAddress = new Uri(BoundAddress(multiGate)) };
+                        using HttpClient multiSdkClient = new() { BaseAddress = new Uri(BoundAddress(multiSdk)) };
+                        async Task<JObject> PostMulti(string path, Dictionary<string, string> extra)
+                        {
+                            Dictionary<string, string> fields = new(extra) { ["os"] = "Android", ["pkg"] = "com.herogame.gplay.punishing.grayraven.jp" };
+                            using FormUrlEncodedContent form = new(fields);
+                            using HttpResponseMessage resp = await multiSdkClient.PostAsync(path, form);
+                            resp.EnsureSuccessStatusCode();
+                            return JObject.Parse(await resp.Content.ReadAsStringAsync());
+                        }
+                        string userA = $"multi-a-{suffix}";
+                        string userB = $"multi-b-{suffix}";
+                        JObject loginA = await PostMulti("/sdkcom/v2/login/emailPwd.lg", new() { ["email"] = userA, ["password"] = "IxYU==Mg" });
+                        AssertEqual(0, loginA["code"]!.Value<int>(), "Multi-account auto-registers new user A");
+                        JObject loginB = await PostMulti("/sdkcom/v2/login/emailPwd.lg", new() { ["email"] = userB, ["password"] = "IxYU==Mg" });
+                        AssertEqual(0, loginB["code"]!.Value<int>(), "Multi-account auto-registers new user B");
+                        Account accA = Account.FromUsername(userA)!;
+                        Account accB = Account.FromUsername(userB)!;
+                        accounts.Add(accA);
+                        accounts.Add(accB);
+                        if (accA.Uid == accB.Uid) throw new InvalidDataException("Multi-account users must get distinct UIDs");
+                        AssertEqual(-1, (await PostMulti("/sdkcom/v2/login/emailPwd.lg", new() { ["email"] = userB, ["password"] = "Jvd3c=bm" }))["code"]!.Value<int>(), "Multi-account rejects wrong password");
+                        string accessA = (await PostMulti("/sdkcom/v2/auth/getToken.lg", new() { ["code"] = loginA["data"]!["code"]!.Value<string>()! }))["data"]!["access_token"]!.Value<string>()!;
+                        string accessB = (await PostMulti("/sdkcom/v2/auth/getToken.lg", new() { ["code"] = loginB["data"]!["code"]!.Value<string>()! }))["data"]!["access_token"]!.Value<string>()!;
+                        typeof(AscNet.SDKServer.Controllers.AccountController).GetMethod("ResetRateLimiter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, null);
+                        await AssertGateLoginCode(multiGateClient, (int)accA.Uid, accessA, 0, "Multi-account gate routes to user A", Player.FromPlayerId(accA.Uid).Token, "/api/Login/Login-jp-android");
+                        await AssertGateLoginCode(multiGateClient, (int)accB.Uid, accessB, 0, "Multi-account gate routes to user B", Player.FromPlayerId(accB.Uid).Token, "/api/Login/Login-jp-android");
+                        await AssertGateLoginCode(multiGateClient, (int)accA.Uid, "invalid", 13, "Multi-account gate rejects unknown token", null, "/api/Login/Login-jp-android");
+
+                        // Persistent auto-login: simulate server restart by clearing in-memory AndroidGrants,
+                        // then verify both accounts still auto-login with their persisted 30-day autoToken.
+                        string autoA = loginA["data"]!["autoToken"]!.Value<string>()!;
+                        string autoB = loginB["data"]!["autoToken"]!.Value<string>()!;
+                        Type kuroSdkType = Type.GetType("AscNet.SDKServer.Controllers.KuroSdkController, AscNet.SDKServer", throwOnError: true)!;
+                        var grantsField = kuroSdkType.GetField("AndroidGrants", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                        ((System.Collections.IDictionary)grantsField.GetValue(null)!).Clear();
+                        JObject autoRespA = await PostMulti("/sdkcom/v2/login/auto.lg", new() { ["token"] = autoA });
+                        AssertEqual(0, autoRespA["code"]!.Value<int>(), "Multi-account persisted auto.lg succeeds for user A after restart");
+                        AssertEqual((int)accA.Uid, autoRespA["data"]!["id"]!.Value<int>(), "Multi-account persisted auto.lg returns user A UID");
+                        JObject autoRespB = await PostMulti("/sdkcom/v2/login/auto.lg", new() { ["autoToken"] = autoB });
+                        AssertEqual(0, autoRespB["code"]!.Value<int>(), "Multi-account persisted auto.lg succeeds for user B via autoToken param");
+                        AssertEqual((int)accB.Uid, autoRespB["data"]!["id"]!.Value<int>(), "Multi-account persisted auto.lg returns user B UID");
+                        AssertEqual(-1, (await PostMulti("/sdkcom/v2/login/auto.lg", new() { ["token"] = new string('0', 64) }))["code"]!.Value<int>(), "Multi-account auto.lg rejects unknown token");
+                        var autoCol = Common.Common.db.GetCollection<BsonDocument>("android_auto_tokens");
+                        autoCol.DeleteMany(Builders<BsonDocument>.Filter.In("uid", new long[] { accA.Uid, accB.Uid }));
+                        typeof(AscNet.SDKServer.Controllers.AccountController).GetMethod("ResetRateLimiter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, null);
+                    }
+                    finally
+                    {
+                        await multiSdk.StopAsync();
+                        await multiGate.StopAsync();
+                    }
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("ASCNET_ANDROID_MULTI_ACCOUNT", previousMulti);
+                }
+
                 Environment.SetEnvironmentVariable("ASCNET_ANDROID_LOCAL_MODE", "1");
                 Choose(first.Uid);
                 await using (WebApplication gate = CreateGateLoginTestApp())
@@ -290,12 +361,27 @@ namespace AscNet.Test
                                     AssertEqual(-1, (await Request(loginPath, new() { [nameKey] = first.Username, ["password"] = "%%%" }))["code"]!.Value<int>(), $"{region} malformed password rejected");
                                     JObject login = await Request(loginPath, password);
                                     AssertEqual(0, login["code"]!.Value<int>(), $"{region} authenticated login");
-                                    string code = login["data"]!["code"]!.Value<string>()!;
-                                    string auto = login["data"]!["autoToken"]!.Value<string>()!;
+                                    JObject loginData = (JObject)login["data"]!;
+                                    if (region == "cn")
+                                    {
+                                        AssertEqual(first.Uid.ToString(), loginData["sdkUserId"]?.Value<string>(), "CN Android sdkUserId");
+                                        AssertEqual(0, loginData["bindDevSwitch"]?.Value<int>(), "CN Android bindDevSwitch int");
+                                        AssertEqual(false, loginData["showPaw"]?.Value<bool>(), "CN Android showPaw bool");
+                                        AssertEqual(0, loginData["realNameMethod"]?.Value<int>(), "CN Android realNameMethod");
+                                    }
+                                    string code = loginData["code"]!.Value<string>()!;
+                                    string auto = loginData["autoToken"]!.Value<string>()!;
                                     if (code == auto || code == first.Token || auto == first.Token) throw new InvalidDataException("SDK credentials must be separately scoped");
+                                    if (region == "cn")
+                                    {
+                                        AssertEqual(code, loginData["token"]?.Value<string>(), "CN Android token");
+                                        AssertEqual(code, loginData["accessToken"]?.Value<string>(), "CN Android accessToken");
+                                    }
                                     JObject exchange = await Request("/sdkcom/v2/auth/getToken.lg", new() { ["code"] = code });
                                     AssertEqual(0, exchange["code"]!.Value<int>(), $"{region} code exchange");
                                     string access = exchange["data"]!["access_token"]!.Value<string>()!;
+                                    if (region == "cn")
+                                        AssertEqual(access, exchange["access_token"]?.Value<string>(), "CN Android top-level access_token");
                                     if (access == code || access == auto) throw new InvalidDataException("SDK access token must be separately scoped");
                                     AssertEqual(-1, (await Request("/sdkcom/v2/auth/getToken.lg", new() { ["code"] = code }))["code"]!.Value<int>(), "Code replay denied");
                                     AssertEqual(-1, (await Request("/sdkcom/v2/auth/getToken.lg", new() { ["code"] = auto }))["code"]!.Value<int>(), "Auto token rejected as authorization code");

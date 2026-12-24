@@ -51,6 +51,9 @@ namespace AscNet.Common
 
             [Option(DefaultValue = "asc_net")]
             string Name { get; set; }
+
+            [Option(DefaultValue = "")]
+            string SqlitePath { get; set; }
         }
 
         interface ILauncher

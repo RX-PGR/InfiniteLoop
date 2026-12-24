@@ -18,6 +18,12 @@ namespace AscNet.SDKServer.Controllers
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedCompressedPayload> NoticeHtmlCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (byte[] Bytes, string MediaType, string ETag)> NoticePicCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Package, string Version, bool Android, string Origin, bool Debug, bool Inspector, string RegionName), CachedCompressedPayload> ConfigTabCache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string RawPath, string Origin, bool Debug, bool Inspector), (CachedCompressedPayload Payload, DateTimeOffset ExpiresAt)> UpstreamAndroidConfigCache = new();
+        private static readonly HttpClient UpstreamAndroidConfigClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+        private static readonly System.Text.RegularExpressions.Regex AnyHttpUrlRegex =
+            new(@"https?://[^\s#|;\t\r\n]+", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex AnyOriginRegex =
+            new(@"^https?://[^/\t\r\n]+", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Version, string Package, string Region), CachedCompressedPayload> GameNoticeCache = new();
         private sealed record NoticeDirsCache(string Root, string[] Dirs);
         private static volatile NoticeDirsCache? CachedNoticeVersionDirs;
@@ -212,12 +218,17 @@ namespace AscNet.SDKServer.Controllers
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return null;
             }
-            if (android && androidRegion is not null)
-                package = CanonicalAndroidPackage(androidRegion);
-            string version = GetRouteValue(ctx, "version");
             string publicHttpOrigin = PublicHttpOrigin(ctx);
             bool debugFlag = Common.Common.config.Client.Debug;
             bool inspectorFlag = Common.Common.config.Client.ShowInspector;
+            if (android && androidRegion is not null
+                && TryGetUpstreamAndroidConfigPayload(ctx.Request.Path.Value, androidRegion, publicHttpOrigin, debugFlag, inspectorFlag) is { } upstreamPayload)
+            {
+                return upstreamPayload;
+            }
+            if (android && androidRegion is not null)
+                package = CanonicalAndroidPackage(androidRegion);
+            string version = GetRouteValue(ctx, "version");
             string regionName = Common.Common.config.GameServer.RegionName ?? string.Empty;
 
             var cacheKey = (package, version, android, publicHttpOrigin, debugFlag, inspectorFlag, regionName);
@@ -265,6 +276,95 @@ namespace AscNet.SDKServer.Controllers
             "cn" => "com.kurogame.haru.kuro",
             _ => $"com.kurogame.punishing.grayraven.{region}"
         };
+
+        private static string[] UpstreamAndroidCdnOrigins(string region) => region switch
+        {
+            "cn" => ["http://prod-zspns-txcdn.kurogame.com", "http://prod-zspnsalicdn.kurogame.com"],
+            "jp" => ["http://prod-jpcdn-ak.pgr-game.com", "http://prod-jpcdn-aliyun.kurogame.net"],
+            "tw" => ["http://prod-twcdn-ak.pgr-game.com", "http://prod-twcdn-aliyun.kurogame.net"],
+            "kr" => ["http://prod-krcdn-ak.pgr-game.com", "http://prod-krcdn-aliyun.kurogame.net"],
+            _ => ["http://prod-encdn-ak.pgr-game.com", "http://prod-encdn-aliyun.kurogame.net"]
+        };
+
+        private static CachedCompressedPayload? TryGetUpstreamAndroidConfigPayload(
+            string? rawPath, string androidRegion, string publicHttpOrigin, bool debugFlag, bool inspectorFlag)
+        {
+            if (string.IsNullOrEmpty(rawPath) || !rawPath.StartsWith("/prod/client/config/", StringComparison.Ordinal))
+                return null;
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            var cacheKey = (rawPath, publicHttpOrigin, debugFlag, inspectorFlag);
+            if (UpstreamAndroidConfigCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > now)
+                return cached.Payload;
+
+            foreach (string cdnOrigin in UpstreamAndroidCdnOrigins(androidRegion))
+            {
+                try
+                {
+                    using HttpResponseMessage resp = UpstreamAndroidConfigClient.GetAsync(cdnOrigin + rawPath).GetAwaiter().GetResult();
+                    if (!resp.IsSuccessStatusCode)
+                        continue;
+
+                    string body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    if (!body.Contains("ServerListStr", StringComparison.Ordinal) && !body.Contains("ApplicationVersion", StringComparison.Ordinal))
+                        continue;
+
+                    string rewritten = RewriteUpstreamAndroidConfigTab(body, androidRegion, publicHttpOrigin, debugFlag, inspectorFlag);
+                    CachedCompressedPayload payload = CachedCompressedPayload.FromText(rewritten, "text/plain; charset=utf-8");
+                    if (UpstreamAndroidConfigCache.Count >= 128)
+                        UpstreamAndroidConfigCache.Clear();
+                    UpstreamAndroidConfigCache[cacheKey] = (payload, now.AddMinutes(5));
+                    return payload;
+                }
+                catch
+                {
+                    // Fall through to secondary CDN or local version_config.json fallback.
+                }
+            }
+
+            return null;
+        }
+
+        private static string RewriteUpstreamAndroidConfigTab(
+            string body, string androidRegion, string publicHttpOrigin, bool debugFlag, bool inspectorFlag)
+        {
+            string gateUrl = $"{publicHttpOrigin}/api/Login/Login-{androidRegion}-android";
+            string[] lines = body.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                string ending = line.EndsWith('\r') ? "\r" : string.Empty;
+                string content = ending.Length > 0 ? line[..^1] : line;
+                string[] cols = content.Split('\t');
+                if (cols.Length < 3)
+                    continue;
+
+                switch (cols[0])
+                {
+                    case "ServerListStr":
+                    case "ChannelServerListStr":
+                        cols[2] = AnyHttpUrlRegex.Replace(cols[2], gateUrl);
+                        break;
+                    case "PayCallbackUrl":
+                    case "KuroPayCallbackUrl":
+                    case "AndroidPayCallbackUrl":
+                    case "IosPayCallbackUrl":
+                    case "PcPayCallbackUrl":
+                    case "GooglePointOrderUrl":
+                        cols[2] = AnyOriginRegex.Replace(cols[2], publicHttpOrigin);
+                        break;
+                    case "Debug":
+                        if (debugFlag) cols[2] = "1";
+                        break;
+                    case "IsShowInspector":
+                        if (inspectorFlag) cols[2] = "1";
+                        break;
+                }
+
+                lines[i] = string.Join('\t', cols) + ending;
+            }
+            return string.Join('\n', lines);
+        }
 
         // A regional package's gate is /api/Login/Login-<region> so the game server learns which region's tables its client has
         // (ClientRegions); the rows stay region-neutral (`{origin}/api/Login/Login`) and CN rows already name Login-cn.
@@ -872,11 +972,13 @@ namespace AscNet.SDKServer.Controllers
                 return false;
             }
 
-            // A region's own live notice set (Notices/<version>/<package>/) wins; without one the version's set is served.
+            // A region's own live notice set (Notices/<version>/<package>/) wins; store variants (.gplay./.hero) fall back to their region's canonical package set before the shared version set.
             string safePackage = Path.GetFileName(GetRouteValue(ctx, "package"));
             if (safePackage is "." or ".." || string.IsNullOrEmpty(safePackage))
                 safePackage = string.Empty;
             string regionDirectory = string.IsNullOrEmpty(safePackage) ? string.Empty : Path.Combine(versionDirectory, safePackage);
+            if (!Directory.Exists(regionDirectory) && ClientRegions.FromPackage(safePackage) is { } region)
+                regionDirectory = Path.Combine(versionDirectory, CanonicalAndroidPackage(region));
             string path = Path.Combine(!string.IsNullOrEmpty(regionDirectory) && Directory.Exists(regionDirectory) ? regionDirectory : versionDirectory, fileName);
             if (!File.Exists(path))
             {

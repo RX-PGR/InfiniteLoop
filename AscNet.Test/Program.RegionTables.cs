@@ -164,6 +164,70 @@ internal partial class Program
         AssertEqual(true, gated.ClientRegion is null, "plain gate request returns the player to the shared tables");
 
         ValidateRegionItemFiltering(mongo);
+        ValidateRegionExcludedIds();
+    }
+
+    private static void ValidateRegionExcludedIds()
+    {
+        // CN login & push filtering removes EN/JP-only ids (items, equips, fashions, portraits, titles, emojis, stages, archive)
+        // non-destructively while keeping EN/JP intact.
+        Player cnPlayer = CreateDrawCompatibilityPlayer(99_857);
+        cnPlayer.ClientRegion = "cn";
+        cnPlayer.HeadPortraits = [new HeadPortraitList { Id = 9000001 }, new HeadPortraitList { Id = 9053001 }];
+        cnPlayer.ArchiveUnlockedCgs = [1001, 106900];
+        Character cnChar = CreateDrawCompatibilityCharacter(99_857);
+        cnChar.Equips = [new EquipData { Id = 1, TemplateId = 2022001 }, new EquipData { Id = 2, TemplateId = 3015501 }];
+        cnChar.Fashions = [new FashionList { Id = 3021001 }, new FashionList { Id = 6902301 }];
+        cnChar.ScoreTitles = [new NotifyScoreTitleData.NotifyScoreTitleDataTitleInfo { Id = 1 }, new NotifyScoreTitleData.NotifyScoreTitleDataTitleInfo { Id = 13600000 }];
+        Inventory cnInv = CreateDrawCompatibilityInventory(99_857, [new Item { Id = 1, Count = 10 }, new Item { Id = 81002, Count = 5 }]);
+        Stage cnStage = CreateLoginAccountCompatibilityStage(99_857);
+        cnStage.Stages[21000300] = new StageDatum { StageId = 21000300, Passed = true };
+
+        NotifyLogin cnLogin = new()
+        {
+            ItemList = Inventory.FilterClientItems(cnInv.Items),
+            EquipList = cnChar.Equips,
+            FashionList = cnChar.Fashions,
+            WeaponFashionList = [new WeaponFashionData { Id = 12021001 }],
+            HeadPortraitList = cnPlayer.HeadPortraits,
+            FubenData = new FubenData { StageData = new Dictionary<long, StageDatum>(cnStage.Stages) }
+        };
+        AscNet.GameServer.Game.ClientRegionTables.FilterLogin("cn", cnLogin);
+        AssertEqual(false, cnLogin.ItemList.Any(i => i.Id == 81002), "CN NotifyLogin drops CN-excluded item 81002");
+        AssertEqual(true, cnLogin.ItemList.Any(i => i.Id == 1), "CN NotifyLogin keeps valid item 1");
+        AssertEqual(false, cnLogin.EquipList.Any(e => e.TemplateId == 3015501), "CN NotifyLogin drops CN-excluded equip 3015501");
+        AssertEqual(false, cnLogin.FashionList.Any(f => f.Id == 6902301), "CN NotifyLogin drops CN-excluded fashion 6902301");
+        AssertEqual(0, cnLogin.WeaponFashionList.Count, "CN NotifyLogin drops CN-excluded weapon fashion 12021001");
+        AssertEqual(1, cnLogin.HeadPortraitList.Count, "CN NotifyLogin drops CN-excluded head portrait 9053001");
+        AssertEqual(false, cnLogin.FubenData.StageData.ContainsKey(21000300), "CN NotifyLogin drops CN-excluded stage 21000300");
+        AssertEqual(2, cnChar.Equips.Count, "CN FilterLogin does not mutate underlying Character.Equips");
+        AssertEqual(2, cnPlayer.HeadPortraits.Count, "CN FilterLogin does not mutate underlying Player.HeadPortraits");
+
+        NotifyScoreTitleData titlePush = new() { TitleInfos = cnChar.ScoreTitles };
+        AscNet.GameServer.Game.ClientRegionTables.FilterPush("cn", titlePush);
+        AssertEqual(1, titlePush.TitleInfos.Count, "CN NotifyScoreTitleData drops excluded title 13600000");
+        AssertEqual(2, cnChar.ScoreTitles.Count, "CN FilterPush does not mutate underlying Character.ScoreTitles");
+
+        NotifyArchiveLoginData archivePush = new()
+        {
+            UnlockCgs = [1001, 106900],
+            UnlockMails = [96000010],
+            UnlockStoryDetails = [610832],
+            AwarenessUnlockIds = [20000],
+            AwarenessSettings = [2000021],
+            Equips = [new NotifyArchiveLoginData.NotifyArchiveLoginDataEquip { Id = 3015501 }]
+        };
+        AscNet.GameServer.Game.ClientRegionTables.FilterPush("cn", archivePush);
+        AssertEqual(true, archivePush.UnlockCgs.SequenceEqual(new[] { 1001u }), "CN NotifyArchiveLoginData keeps valid CG and drops 106900");
+        AssertEqual(0, archivePush.UnlockMails.Count, "CN NotifyArchiveLoginData drops excluded ArchiveMail");
+        AssertEqual(0, archivePush.UnlockStoryDetails.Count, "CN NotifyArchiveLoginData drops excluded StoryDetail");
+        AssertEqual(0, archivePush.AwarenessUnlockIds.Count, "CN NotifyArchiveLoginData drops excluded EquipSuit");
+        AssertEqual(0, archivePush.AwarenessSettings.Count, "CN NotifyArchiveLoginData drops excluded AwarenessSetting");
+        AssertEqual(0, archivePush.Equips.Count, "CN NotifyArchiveLoginData drops excluded Archive Equip");
+        AssertEqual(true, AscNet.GameServer.Game.ClientRegionTables.ShouldSkipPush("cn", new NotifyUnlockHideStage { UnlockHideStage = 21000300 }),
+            "CN skips NotifyUnlockHideStage for excluded stage");
+        AssertEqual(false, AscNet.GameServer.Game.ClientRegionTables.ShouldSkipPush("jp", new NotifyUnlockHideStage { UnlockHideStage = 21000300 }),
+            "JP does not skip NotifyUnlockHideStage");
     }
 
     private static void ValidateRegionItemFiltering(MongoCollectionOverride _)
